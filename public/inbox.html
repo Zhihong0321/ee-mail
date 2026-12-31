@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Inbox</title>
+  <style>
+    :root { --bg: #f4f6fa; --panel: #fff; --line: #dde2ec; --text: #1a2233; --muted: #5e6980; --accent: #4f46e5; --accent-soft: #eeedfd; --danger: #b42318; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; height: 100vh; height: 100dvh; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; }
+    h1, h2, p { margin: 0; }
+    button, input { font: inherit; }
+    button { cursor: pointer; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); padding: 8px 14px; }
+    button:hover { border-color: #b6bfd1; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button:disabled { opacity: .6; cursor: default; }
+    input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .muted { color: var(--muted); }
+    .error { color: var(--danger); min-height: 1.5em; }
+
+    #login { min-height: 100%; display: grid; place-items: center; padding: 20px; }
+    #login form { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 32px 28px; display: grid; gap: 16px; }
+    #login h1 { font-size: 24px; }
+    #login label { display: grid; gap: 6px; font-weight: 500; }
+
+    #app { height: 100%; display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    header .who { flex: 1; min-width: 0; }
+    header h1 { font-size: 17px; line-height: 1.3; }
+    header p { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 380px) 1fr; }
+    #list-pane { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
+    #search-form { padding: 12px; border-bottom: 1px solid var(--line); }
+    #list-scroll { overflow-y: auto; flex: 1; }
+    #list-status { padding: 24px 16px; text-align: center; }
+    #more { display: block; margin: 14px auto; }
+    .row { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px 16px; }
+    .row:hover { background: #f8f9fc; }
+    .row[aria-current=true] { background: var(--accent-soft); }
+    .row .top { display: flex; gap: 10px; }
+    .row .from { flex: 1; font-weight: 600; }
+    .row time { color: var(--muted); font-size: 13px; }
+    .row .from, .row .subject, .row .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+    .row .preview { color: var(--muted); font-size: 13px; }
+
+    #message-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    #placeholder { margin: auto; padding: 24px; text-align: center; }
+    #message { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+    .message-head { padding: 18px 22px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; max-height: 45%; overflow-y: auto; flex-shrink: 0; }
+    .message-head h2 { font-size: 20px; line-height: 1.3; margin-bottom: 8px; }
+    .message-head p { font-size: 14px; }
+    #attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    #attachments:empty { display: none; }
+    #attachments a { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: 14px; color: var(--accent); text-decoration: none; }
+    #attachments a:hover { background: var(--accent-soft); }
+    #html-body { flex: 1; width: 100%; border: 0; background: #fff; }
+    #text-body { flex: 1; margin: 0; padding: 20px 22px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    #back { display: none; margin-bottom: 12px; }
+
+    @media (max-width: 760px) {
+      .columns { grid-template-columns: 1fr; }
+      #list-pane { border-right: 0; }
+      .columns:not(.reading) #message-pane, .columns.reading #list-pane { display: none; }
+      #back { display: inline-block; }
+      input { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main id="login" hidden>
+    <form id="login-form">
+      <div>
+        <h1>Sign in to your inbox</h1>
+        <p class="muted">Use the email account your admin gave you.</p>
+      </div>
+      <label>Email
+        <input id="email" type="email" required autocomplete="username" autocapitalize="none">
+      </label>
+      <label>Password
+        <input id="password" type="password" required autocomplete="current-password">
+      </label>
+      <button class="primary" id="login-button" type="submit">Sign in</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header>
+      <div class="who">
+        <h1>Inbox</h1>
+        <p class="muted" id="account"></p>
+      </div>
+      <button id="refresh">Refresh</button>
+      <button id="logout">Sign out</button>
+    </header>
+    <div class="columns" id="columns">
+      <section id="list-pane" aria-label="Emails">
+        <form id="search-form"><input id="search" type="search" placeholder="Search emails" aria-label="Search emails"></form>
+        <div id="list-scroll">
+          <div id="list"></div>
+          <p id="list-status" class="muted" role="status"></p>
+          <button id="more" hidden>Load more</button>
+        </div>
+      </section>
+      <section id="message-pane" aria-label="Email">
+        <p id="placeholder" class="muted">Select an email to read it.</p>
+        <article id="message" hidden>
+          <div class="message-head">
+            <button id="back">Back to inbox</button>
+            <h2 id="subject"></h2>
+            <p><strong id="from"></strong></p>
+            <p class="muted" id="recipients"></p>
+            <p class="muted" id="date"></p>
+            <div id="attachments"></div>
+          </div>
+          <!-- No allow-scripts / allow-same-origin: email HTML is untrusted -->
+          <iframe id="html-body" title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+          <pre id="text-body"></pre>
+        </article>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const REFRESH_MS = 60000;
+    let messages = [];
+    let openId = null;
+    let query = '';
+    let pagesLoaded = 0;
+    let listRequest = 0;
+
+    async function api(path, method = 'GET', body) {
+      const response = await fetch(path, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const result = await response.json();
+      if (response.status === 401 && path !== '/inbox/login') showLogin();
+      if (!response.ok) throw new Error(result.error || 'Something went wrong');
+      return result;
+    }
+
+    function showLogin() {
+      listRequest++;
+      messages = [];
+      query = '';
+      $('search').value = '';
+      $('list').replaceChildren();
+      closeMessage();
+      $('app').hidden = true;
+      $('login').hidden = false;
+      document.title = 'Inbox';
+      $('email').focus();
+    }
+
+    function showApp(account) {
+      $('login').hidden = true;
+      $('app').hidden = false;
+      $('account').textContent = account.display_name
+        ? `${account.display_name} · ${account.email}` : account.email;
+      document.title = `Inbox - ${account.email}`;
+      loadMessages();
+    }
+
+    function formatDate(value) {
+      const date = new Date(value);
+      return date.toDateString() === new Date().toDateString()
+        ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+
+    function senderName(from) {
+      const match = /^\s*"?([^"<]+?)"?\s*</.exec(from || '');
+      return match ? match[1] : from || 'Unknown sender';
+    }
+
+    function span(className, text) {
+      const el = document.createElement('span');
+      el.className = className;
+      el.textContent = text;
+      return el;
+    }
+
+    function renderList() {
+      $('list').replaceChildren(...messages.map(message => {
+        const row = document.createElement('button');
+        row.className = 'row';
+        row.setAttribute('aria-current', message.id === openId);
+        const top = span('top', '');
+        const time = document.createElement('time');
+        time.textContent = formatDate(message.received_at);
+        top.append(span('from', senderName(message.from_email)), time);
+        row.append(
+          top,
+          span('subject', `${message.attachment_count ? '📎 ' : ''}${message.subject || '(no subject)'}`),
+          span('preview', message.preview || '')
+        );
+        row.addEventListener('click', () => openMessage(message.id));
+        return row;
+      }));
+    }
+
+    async function loadMessages({ more = false } = {}) {
+      const request = ++listRequest;
+      const params = new URLSearchParams();
+      if (query) params.set('q', query);
+      if (more) params.set('before', messages.at(-1).id);
+      if (!messages.length) $('list-status').textContent = 'Loading...';
+      try {
+        const result = await api(`/inbox/messages?${params}`);
+        if (request !== listRequest) return;
+        messages = more ? [...messages, ...result.data] : result.data;
+        pagesLoaded = more ? pagesLoaded + 1 : 1;
+        renderList();
+        $('more').hidden = !result.has_more;
+        $('list-status').textContent = messages.length ? ''
+          : query ? `No emails match "${query}".` : 'No emails yet. New emails appear here automatically.';
+      } catch (error) {
+        if (request === listRequest) $('list-status').textContent = error.message;
+      }
+    }
+
+    async function openMessage(id) {
+      openId = id;
+      renderList();
+      let message;
+      try {
+        message = (await api(`/inbox/messages/${id}`)).data;
+      } catch (error) {
+        if (openId === id) {
+          closeMessage();
+          $('placeholder').textContent = error.message;
+        }
+        return;
+      }
+      if (openId !== id) return;
+
+      $('subject').textContent = message.subject || '(no subject)';
+      $('from').textContent = message.from_email;
+      const cc = [message.cc || []].flat().join(', ');
+      $('recipients').textContent = `To: ${message.to_email}${cc ? ` · Cc: ${cc}` : ''}`;
+      $('date').textContent = new Date(message.received_at).toLocaleString();
+      $('attachments').replaceChildren(...(message.attachments || []).filter(a => a.id).map(attachment => {
+        const link = document.createElement('a');
+        link.href = `/inbox/messages/${id}/attachments/${encodeURIComponent(attachment.id)}`;
+        link.download = attachment.filename || 'attachment';
+        link.textContent = `📎 ${attachment.filename || 'attachment'}`;
+        return link;
+      }));
+
+      const html = message.html_content;
+      $('html-body').hidden = !html;
+      $('text-body').hidden = Boolean(html);
+      $('html-body').srcdoc = html ? `<base target="_blank">${html}` : '';
+      $('text-body').textContent = message.text_content || 'This email has no content to show.';
+      $('placeholder').hidden = true;
+      $('message').hidden = false;
+      $('columns').classList.add('reading');
+    }
+
+    function closeMessage() {
+      openId = null;
+      $('message').hidden = true;
+      $('html-body').srcdoc = '';
+      $('placeholder').textContent = 'Select an email to read it.';
+      $('placeholder').hidden = false;
+      $('columns').classList.remove('reading');
+      renderList();
+    }
+
+    $('login-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      $('login-error').textContent = '';
+      $('login-button').disabled = true;
+      try {
+        const { data } = await api('/inbox/login', 'POST', {
+          email: $('email').value, password: $('password').value,
+        });
+        $('password').value = '';
+        showApp(data);
+      } catch (error) {
+        $('login-error').textContent = error.message;
+      } finally {
+        $('login-button').disabled = false;
+      }
+    });
+
+    $('logout').addEventListener('click', async () => {
+      try {
+        await api('/inbox/logout', 'POST');
+        showLogin();
+      } catch (error) {
+        alert(`Could not sign out: ${error.message}`);
+      }
+    });
+    $('search-form').addEventListener('submit', event => {
+      event.preventDefault();
+      query = $('search').value.trim();
+      messages = [];
+      renderList();
+      $('more').hidden = true;
+      loadMessages();
+    });
+    // The search box's clear (x) button fires "search" without submitting.
+    $('search').addEventListener('search', () => {
+      if (!$('search').value && query) $('search-form').requestSubmit();
+    });
+    $('refresh').addEventListener('click', () => loadMessages());
+    $('more').addEventListener('click', () => loadMessages({ more: true }));
+    $('back').addEventListener('click', closeMessage);
+
+    // Skipped once older pages are loaded, so the list does not jump back.
+    setInterval(() => {
+      if (!$('app').hidden && !document.hidden && pagesLoaded <= 1) loadMessages();
+    }, REFRESH_MS);
+
+    api('/inbox/me').then(({ data }) => showApp(data)).catch(showLogin);
+  </script>
+</body>
+</html>

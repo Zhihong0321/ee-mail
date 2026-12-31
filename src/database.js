@@ -270,6 +270,31 @@ export async function initTables() {
         ON agent_email_accounts(full_email);
     `);
 
+    // Mailbox accounts sign in at /inbox; separate from agent_email_accounts,
+    // which only links addresses to agents.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mailbox_accounts (
+        id SERIAL PRIMARY KEY,
+        email VARCHAR(255) NOT NULL UNIQUE,
+        display_name TEXT,
+        password_hash TEXT NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT true,
+        last_login_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS mailbox_sessions (
+        token_hash TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES mailbox_accounts(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_mailbox_sessions_account_id
+        ON mailbox_sessions(account_id);
+    `);
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS hod_departments (
       id SERIAL PRIMARY KEY,
@@ -1809,4 +1834,164 @@ export async function deleteAgentEmailAccount(id) {
   `, [id]);
 
   return result.rowCount > 0;
+}
+
+// ============================================
+// Mailbox accounts (per-address inbox sign-in)
+// ============================================
+
+const MAILBOX_ACCOUNT_COLUMNS =
+  'id, email, display_name, is_active, last_login_at, created_at';
+
+export async function getMailboxAccounts() {
+  if (!pool) return [];
+
+  const result = await pool.query(
+    `SELECT ${MAILBOX_ACCOUNT_COLUMNS} FROM mailbox_accounts ORDER BY email ASC`
+  );
+  return result.rows;
+}
+
+/**
+ * Create a mailbox account. Returns null if the address already has one.
+ */
+export async function createMailboxAccount({ email, displayName, passwordHash }) {
+  if (!pool) return null;
+
+  const result = await pool.query(
+    `INSERT INTO mailbox_accounts (email, display_name, password_hash)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (email) DO NOTHING
+     RETURNING ${MAILBOX_ACCOUNT_COLUMNS}`,
+    [email, displayName, passwordHash]
+  );
+  return result.rows[0] || null;
+}
+
+/**
+ * Update a mailbox account. Changing the password or disabling the account
+ * also ends its sessions.
+ */
+export async function updateMailboxAccount(id, { passwordHash = null, isActive = null }) {
+  if (!pool) return null;
+
+  const result = await pool.query(
+    `UPDATE mailbox_accounts
+        SET password_hash = COALESCE($2, password_hash),
+            is_active = COALESCE($3, is_active),
+            updated_at = now()
+      WHERE id = $1
+      RETURNING ${MAILBOX_ACCOUNT_COLUMNS}`,
+    [id, passwordHash, isActive]
+  );
+  if (passwordHash || isActive === false) {
+    await pool.query('DELETE FROM mailbox_sessions WHERE account_id = $1', [id]);
+  }
+  return result.rows[0] || null;
+}
+
+export async function deleteMailboxAccount(id) {
+  if (!pool) return false;
+
+  const result = await pool.query('DELETE FROM mailbox_accounts WHERE id = $1', [id]);
+  return result.rowCount > 0;
+}
+
+/**
+ * Includes password_hash; for verifying a sign-in only.
+ */
+export async function getMailboxAccountForLogin(email) {
+  if (!pool) return null;
+
+  const result = await pool.query('SELECT * FROM mailbox_accounts WHERE email = $1', [email]);
+  return result.rows[0] || null;
+}
+
+export async function createMailboxSession({ accountId, tokenHash, expiresAt }) {
+  if (!pool) return;
+
+  await pool.query('DELETE FROM mailbox_sessions WHERE expires_at <= now()');
+  await pool.query(
+    'INSERT INTO mailbox_sessions (token_hash, account_id, expires_at) VALUES ($1, $2, $3)',
+    [tokenHash, accountId, expiresAt]
+  );
+  await pool.query('UPDATE mailbox_accounts SET last_login_at = now() WHERE id = $1', [accountId]);
+}
+
+export async function getMailboxAccountBySession(tokenHash) {
+  if (!pool) return null;
+
+  const result = await pool.query(
+    `SELECT a.id, a.email, a.display_name
+       FROM mailbox_sessions s
+       JOIN mailbox_accounts a ON a.id = s.account_id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND a.is_active`,
+    [tokenHash]
+  );
+  return result.rows[0] || null;
+}
+
+export async function deleteMailboxSession(tokenHash) {
+  if (!pool) return;
+  await pool.query('DELETE FROM mailbox_sessions WHERE token_hash = $1', [tokenHash]);
+}
+
+// Matches one whole address in to/cc/bcc, so ann@x.com never matches
+// joann@x.com or ann@x.com.my.
+const MAILBOX_RECIPIENT_CLAUSE =
+  `lower(concat_ws(' ', to_email, raw_data->>'cc', raw_data->>'bcc')) ~ $1`;
+
+function mailboxRecipientPattern(email) {
+  const escaped = email.toLowerCase().replace(/[^a-z0-9@_-]/g, '\\$&');
+  return `(^|[^a-z0-9.!#$%&'*+/=?^_\`{|}~-])${escaped}($|[^a-z0-9.-])`;
+}
+
+/**
+ * List emails addressed to one mailbox, newest first
+ */
+export async function getMailboxMessages(email, { beforeId = null, search = '', limit = 50 } = {}) {
+  if (!pool) return [];
+
+  const values = [mailboxRecipientPattern(email)];
+  const conditions = [MAILBOX_RECIPIENT_CLAUSE];
+
+  if (beforeId) {
+    values.push(beforeId);
+    conditions.push(`id < $${values.length}`);
+  }
+
+  const searchFilter = buildEmailSearchWhereClause(search);
+  if (searchFilter.clause) {
+    values.push(...searchFilter.values);
+    conditions.push(searchFilter.clause.replace(/\$1/g, `$${values.length}`));
+  }
+
+  values.push(limit);
+  const result = await pool.query(
+    `SELECT id, from_email, subject, received_at,
+            left(text_content, 160) AS preview,
+            COALESCE(jsonb_array_length(attachments), 0) AS attachment_count
+       FROM received_emails
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY id DESC
+      LIMIT $${values.length}`,
+    values
+  );
+  return result.rows;
+}
+
+/**
+ * Get one email, only if it is addressed to the given mailbox
+ */
+export async function getMailboxMessage(email, id) {
+  if (!pool) return null;
+
+  const result = await pool.query(
+    `SELECT id, email_id, domain, from_email, to_email, raw_data->'cc' AS cc,
+            subject, html_content, text_content, attachments, received_at
+       FROM received_emails
+      WHERE ${MAILBOX_RECIPIENT_CLAUSE} AND id = $2`,
+    [mailboxRecipientPattern(email), id]
+  );
+  return result.rows[0] || null;
 }

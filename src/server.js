@@ -60,28 +60,8 @@ import {
 } from './seda-task-service.js';
 import { extractEmailAddresses, extractDomainFromEmail } from './seda-email-parser.js';
 import { fetchAttachments, downloadAttachment } from './resend-client.js';
-
-// Request body parser
-function parseBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      try {
-        resolve(body ? JSON.parse(body) : {});
-      } catch (err) {
-        reject(err);
-      }
-    });
-    req.on('error', reject);
-  });
-}
-
-// JSON response helper
-function json(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(data));
-}
+import { json, parseBody } from './http-helpers.js';
+import { mailboxRoutes } from './mailbox-routes.js';
 
 // Static file serving
 const MIME_TYPES = {
@@ -1219,6 +1199,14 @@ const routes = {
     }
   },
 
+  // Mailbox accounts (admin) and the per-account inbox API
+  ...mailboxRoutes,
+
+  // Sign-in page for a single mailbox
+  'GET /inbox': async (req, res) => {
+    serveStatic(res, path.join(process.cwd(), 'public', 'inbox.html'));
+  },
+
   // API docs
   'GET /api': async (req, res) => {
     json(res, 200, {
@@ -1327,6 +1315,11 @@ const routes = {
         { method: 'GET', path: '/agent-email-accounts', description: 'List agent-to-email assignments' },
         { method: 'POST', path: '/agent-email-accounts', description: 'Create agent email assignment' },
         { method: 'DELETE', path: '/agent-email-accounts/:id', description: 'Delete agent email assignment' },
+        { method: 'GET', path: '/mailbox-accounts', description: 'List mailbox accounts (admin)' },
+        { method: 'POST', path: '/mailbox-accounts', description: 'Create a mailbox account with a password (admin)' },
+        { method: 'PATCH', path: '/mailbox-accounts/:id', description: 'Reset a mailbox password or enable/disable the account (admin)' },
+        { method: 'DELETE', path: '/mailbox-accounts/:id', description: 'Delete a mailbox account (admin)' },
+        { method: 'GET', path: '/inbox', description: 'Sign-in page showing the inbox of one mailbox account' },
         { method: 'GET', path: '/job-applications', description: 'List classified recruitment applications' },
         { method: 'GET', path: '/hod-departments', description: 'List department HOD WhatsApp mappings' },
         { method: 'POST', path: '/hod-departments', description: 'Create or update a department HOD mapping' },

@@ -56,7 +56,23 @@ Set `AI_API_KEY`, `AI_API_BASE_URL`, and `AI_MODEL` in Railway under **Service >
 | GET | `/received-emails/:id` | View one received email |
 | POST | `/webhook` | Receive email webhooks |
 
-All endpoints are public — there is no API key auth on this service.
+All endpoints except `/inbox/*` are public — there is no API key or admin auth on this service. That includes `/received-emails` (every inbox) and `/mailbox-accounts` (creating accounts and resetting passwords).
+
+### Mailbox accounts
+
+Create an account under **Mailbox Accounts** in the admin dashboard (`/admin-mailboxes.html`). Its owner signs in at `/inbox` and sees only emails where that address is in To, Cc or Bcc, including ones received before the account was created. The inbox is read-only. Nothing is created in Resend, so inbound email must already be set up for the domain. Domains offered are those in `EMAIL_DOMAINS` plus those with a key in the API Keys Manager.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET, POST | `/mailbox-accounts` | List or create accounts (admin) |
+| PATCH, DELETE | `/mailbox-accounts/:id` | Reset password, enable/disable, or delete (admin) |
+| POST | `/inbox/login`, `/inbox/logout` | Start or end a session (7-day HttpOnly cookie) |
+| GET | `/inbox/me` | The signed-in account |
+| GET | `/inbox/messages?q=&before=` | That account's emails, 50 per page |
+| GET | `/inbox/messages/:id` | One email |
+| GET | `/inbox/messages/:id/attachments/:attachmentId` | Download an attachment |
+
+The isolation test needs a throwaway database: `TEST_DATABASE_URL=postgresql://... npm test`.
 
 ### SEDA ATAP approval workflow
 

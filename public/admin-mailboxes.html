@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mailbox Accounts - EE-Mail</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0b0f19; --panel: #111827; --line: #263244; --text: #f3f4f6; --muted: #9ca3af; --accent: #6366f1; --danger: #ef4444; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, Arial, sans-serif; }
+    main { max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }
+    header { display: flex; justify-content: space-between; gap: 16px; align-items: center; margin-bottom: 28px; }
+    h1, h2 { margin: 0; }
+    h1 { font-size: 28px; }
+    h2 { font-size: 18px; margin-bottom: 16px; }
+    a { color: #a5b4fc; }
+    .panel { background: var(--panel); border: 1px solid var(--line); padding: 20px; margin-bottom: 20px; }
+    .muted { color: var(--muted); }
+    form { display: grid; grid-template-columns: 1fr 1.6fr 1.4fr auto; gap: 12px; align-items: end; }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+    input, select { width: 100%; padding: 10px 11px; background: #0b1220; border: 1px solid var(--line); color: var(--text); }
+    button { border: 0; padding: 10px 14px; background: var(--accent); color: white; cursor: pointer; }
+    button.quiet { background: transparent; border: 1px solid var(--line); }
+    button.danger { background: transparent; color: #fca5a5; border: 1px solid #7f1d1d; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+    .notice { min-height: 24px; margin: 12px 0; }
+    .success { color: #86efac; }
+    .error { color: #fca5a5; }
+    .address, .password { display: flex; }
+    .address select { width: auto; border-left: 0; }
+    .password button { white-space: nowrap; }
+    .actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .credentials { border: 1px solid #166534; background: #052e16; padding: 14px 16px; margin-top: 16px; }
+    .credentials dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 10px 0; }
+    .credentials dt { color: var(--muted); }
+    .credentials dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    @media (max-width: 720px) {
+      header { align-items: flex-start; flex-direction: column; }
+      form { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; white-space: nowrap; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Mailbox Accounts</h1>
+        <p class="muted">Create an email account. Its owner signs in at <a href="/inbox" id="inbox-link">/inbox</a> and sees only that inbox.</p>
+      </div>
+      <a href="/">Back to dashboard</a>
+    </header>
+
+    <section class="panel">
+      <h2>Create email account</h2>
+      <form id="create-form">
+        <label>Name (optional)
+          <input id="display-name" autocomplete="off" placeholder="Ali Ahmad">
+        </label>
+        <label>Email address
+          <span class="address">
+            <input id="prefix" required autocomplete="off" autocapitalize="none" placeholder="ali">
+            <select id="domain" aria-label="Email domain"></select>
+          </span>
+        </label>
+        <label>Password
+          <span class="password">
+            <input id="password" required minlength="8" maxlength="200" autocomplete="new-password">
+            <button type="button" class="quiet" id="generate">Generate</button>
+          </span>
+        </label>
+        <button type="submit">Create account</button>
+      </form>
+      <div id="notice" class="notice" role="status"></div>
+      <div id="credentials" class="credentials" hidden>
+        <strong>Copy these sign-in details now. The password is not shown again.</strong>
+        <dl>
+          <dt>Sign in at</dt><dd id="cred-url"></dd>
+          <dt>Email</dt><dd id="cred-email"></dd>
+          <dt>Password</dt><dd id="cred-password"></dd>
+        </dl>
+        <button type="button" id="copy">Copy details</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Accounts</h2>
+      <div id="content" class="muted">Loading...</div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const inboxUrl = `${location.origin}/inbox`;
+    let accounts = [];
+    let noticeTimer;
+    $('inbox-link').textContent = inboxUrl;
+
+    function showNotice(message, type) {
+      clearTimeout(noticeTimer);
+      $('notice').textContent = message;
+      $('notice').className = `notice ${type || ''}`;
+      noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 6000);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+      }[char]));
+    }
+
+    async function api(path, method = 'GET', body) {
+      const response = await fetch(path, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'Request failed');
+      return result;
+    }
+
+    // Skips look-alike characters (0/O, 1/l/I). 64 symbols, so no modulo bias.
+    function generatePassword() {
+      const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_+=@#%';
+      const bytes = crypto.getRandomValues(new Uint8Array(14));
+      return Array.from(bytes, byte => alphabet[byte % 64]).join('');
+    }
+
+    function showCredentials(email, password) {
+      $('cred-url').textContent = inboxUrl;
+      $('cred-email').textContent = email;
+      $('cred-password').textContent = password;
+      $('credentials').hidden = false;
+    }
+
+    async function loadAccounts() {
+      const result = await api('/mailbox-accounts');
+      accounts = result.data;
+
+      const selected = $('domain').value;
+      $('domain').innerHTML = result.domains
+        .map(domain => `<option value="${escapeHtml(domain)}">@${escapeHtml(domain)}</option>`).join('');
+      if (selected) $('domain').value = selected;
+
+      if (!accounts.length) {
+        $('content').innerHTML = '<p class="muted">No accounts yet.</p>';
+        return;
+      }
+      $('content').innerHTML = `<table>
+        <thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead>
+        <tbody>${accounts.map(row => `<tr>
+          <td>${escapeHtml(row.email)}</td>
+          <td>${escapeHtml(row.display_name || '-')}</td>
+          <td>${row.is_active ? 'Active' : 'Disabled'}</td>
+          <td>${row.last_login_at ? new Date(row.last_login_at).toLocaleString() : 'Never'}</td>
+          <td><div class="actions">
+            <button class="quiet" data-action="reset" data-id="${row.id}">Reset password</button>
+            <button class="quiet" data-action="toggle" data-id="${row.id}">${row.is_active ? 'Disable' : 'Enable'}</button>
+            <button class="danger" data-action="delete" data-id="${row.id}">Delete</button>
+          </div></td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+    }
+
+    const actions = {
+      async reset(account) {
+        if (!confirm(`Set a new password for ${account.email}? The old one stops working and all devices are signed out.`)) return;
+        const password = generatePassword();
+        await api(`/mailbox-accounts/${account.id}`, 'PATCH', { password });
+        showCredentials(account.email, password);
+        showNotice('Password reset', 'success');
+        $('credentials').scrollIntoView({ block: 'center' });
+      },
+      async toggle(account) {
+        await api(`/mailbox-accounts/${account.id}`, 'PATCH', { is_active: !account.is_active });
+        showNotice(`${account.email} ${account.is_active ? 'disabled' : 'enabled'}`, 'success');
+      },
+      async delete(account) {
+        if (!confirm(`Delete ${account.email}? Its owner can no longer sign in. Emails already received are kept.`)) return;
+        await api(`/mailbox-accounts/${account.id}`, 'DELETE');
+        showNotice(`${account.email} deleted`, 'success');
+      },
+    };
+
+    $('content').addEventListener('click', async event => {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      const account = accounts.find(row => row.id === Number(button.dataset.id));
+      try {
+        await actions[button.dataset.action](account);
+        await loadAccounts();
+      } catch (error) {
+        showNotice(error.message, 'error');
+      }
+    });
+
+    $('generate').addEventListener('click', () => { $('password').value = generatePassword(); });
+
+    $('copy').addEventListener('click', async () => {
+      const text = `Sign in at: ${$('cred-url').textContent}\nEmail: ${$('cred-email').textContent}\nPassword: ${$('cred-password').textContent}`;
+      try {
+        await navigator.clipboard.writeText(text);
+        showNotice('Copied', 'success');
+      } catch {
+        showNotice('Could not copy. Please select the text instead.', 'error');
+      }
+    });
+
+    $('create-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const password = $('password').value;
+      const domain = $('domain').value;
+      try {
+        const { data } = await api('/mailbox-accounts', 'POST', {
+          display_name: $('display-name').value,
+          email_prefix: $('prefix').value,
+          email_domain: domain,
+          password,
+        });
+        event.target.reset();
+        $('domain').value = domain;
+        showCredentials(data.email, password);
+        showNotice(`${data.email} created`, 'success');
+        await loadAccounts();
+      } catch (error) {
+        showNotice(error.message, 'error');
+      }
+    });
+
+    loadAccounts().catch(error => { $('content').textContent = error.message; });
+  </script>
+</body>
+</html>
