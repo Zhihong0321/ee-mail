@@ -16,11 +16,12 @@ const RESEND_API_URL = 'https://api.resend.com/emails';
  * @param {Array} [options.cc] - CC recipients
  * @param {Array} [options.bcc] - BCC recipients
  * @param {Array} [options.attachments] - Attachments
+ * @param {Object} [options.headers] - Extra email headers
  * @param {string} [options.domain] - Domain to determine which API key to use
  * @returns {Promise<Object>} - Resend API response
  */
 export async function sendEmail(options) {
-  const { to, subject, html, text, from, cc, bcc, attachments, domain } = options;
+  const { to, subject, html, text, from, cc, bcc, attachments, headers, domain } = options;
 
   const payload = {
     from: from || config.DEFAULT_FROM,
@@ -31,6 +32,7 @@ export async function sendEmail(options) {
     ...(cc && { cc }),
     ...(bcc && { bcc }),
     ...(attachments && { attachments }),
+    ...(headers && { headers }),
   };
 
   // Determine which API key to use based on domain or from email

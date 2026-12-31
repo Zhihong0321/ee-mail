@@ -106,6 +106,28 @@ test('mailbox accounts only ever see their own inbox', { skip: !databaseUrl && '
   assert.equal(file.headers.get('content-type'), 'application/octet-stream');
   assert.equal(await file.text(), '<script>1</script>');
 
+  // Replies always go from the account to the original sender
+  const outgoing = [];
+  let resendStatus = 200;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    outgoing.push(JSON.parse(options.body));
+    return Response.json(resendStatus === 200 ? { id: `${run}-sent` } : { message: 'bad key' }, { status: resendStatus });
+  };
+  const reply = (id, body, as = cookie) => call(`/inbox/messages/${id}/reply`, { method: 'POST', body, cookie: as });
+  assert.equal((await reply(direct, { text: 'hi' }, null)).status, 401);
+  assert.equal((await reply(direct, { text: '  ' })).status, 400);
+  for (const id of others) assert.equal((await reply(id, { text: 'hi' })).status, 404);
+  assert.equal(outgoing.length, 0);
+  assert.equal((await reply(direct, { text: 'Thanks', from: 'boss@eternalgy.me', to: 'x@evil.test' })).status, 200);
+  assert.equal(outgoing[0].from, email);
+  assert.equal(outgoing[0].to, 's@example.com');
+  assert.equal(outgoing[0].subject, 'Re: direct');
+  const recorded = await getPool().query('DELETE FROM emails WHERE resend_id = $1 RETURNING from_email', [`${run}-sent`]);
+  assert.equal(recorded.rows[0].from_email, email);
+  resendStatus = 401; // a Resend key problem must not look like a sign-out
+  assert.equal((await reply(direct, { text: 'Thanks' })).status, 502);
+
   // A password reset ends existing sessions
   assert.equal((await call(accountPath, { method: 'PATCH', body: { password: 'second-pass' } })).status, 200);
   assert.equal((await call('/inbox/me', { cookie })).status, 401);

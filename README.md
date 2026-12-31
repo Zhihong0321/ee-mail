@@ -60,7 +60,7 @@ All endpoints except `/inbox/*` are public — there is no API key or admin auth
 
 ### Mailbox accounts
 
-Create an account under **Mailbox Accounts** in the admin dashboard (`/admin-mailboxes.html`). Its owner signs in at `/inbox` and sees only emails where that address is in To, Cc or Bcc, including ones received before the account was created. The inbox is read-only. Nothing is created in Resend, so inbound email must already be set up for the domain. Domains offered are those in `EMAIL_DOMAINS` plus those with a key in the API Keys Manager.
+Create an account under **Mailbox Accounts** in the admin dashboard (`/admin-mailboxes.html`). Its owner signs in at `/inbox` and sees only emails where that address is in To, Cc or Bcc, including ones received before the account was created. They can reply to an email, and the reply is sent from their address; they cannot start a new email. Replies are listed with the sent emails in the admin dashboard. Nothing is created in Resend, so inbound email must already be set up for the domain. Domains offered are those in `EMAIL_DOMAINS` plus those with a key in the API Keys Manager.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -70,6 +70,7 @@ Create an account under **Mailbox Accounts** in the admin dashboard (`/admin-mai
 | GET | `/inbox/me` | The signed-in account |
 | GET | `/inbox/messages?q=&before=` | That account's emails, 50 per page |
 | GET | `/inbox/messages/:id` | One email |
+| POST | `/inbox/messages/:id/reply` | Reply to the sender, body `{ text }` |
 | GET | `/inbox/messages/:id/attachments/:attachmentId` | Download an attachment |
 
 The isolation test needs a throwaway database: `TEST_DATABASE_URL=postgresql://... npm test`.

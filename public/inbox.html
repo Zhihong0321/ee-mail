@@ -59,13 +59,19 @@
     #html-body { flex: 1; width: 100%; border: 0; background: #fff; }
     #text-body { flex: 1; margin: 0; padding: 20px 22px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
     #back { display: none; margin-bottom: 12px; }
+    #reply-bar { display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--line); }
+    #reply-form { display: grid; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); }
+    #reply-form label { font-size: 14px; overflow-wrap: anywhere; }
+    #reply-text { width: 100%; height: 150px; resize: vertical; max-height: 40vh; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--text); }
+    #reply-form div { display: flex; align-items: center; gap: 10px; }
+    #reply-error { flex: 1; min-height: 0; font-size: 14px; }
 
     @media (max-width: 760px) {
       .columns { grid-template-columns: 1fr; }
       #list-pane { border-right: 0; }
       .columns:not(.reading) #message-pane, .columns.reading #list-pane { display: none; }
       #back { display: inline-block; }
-      input { font-size: 16px; }
+      input, #reply-text { font-size: 16px; }
     }
   </style>
 </head>
@@ -119,6 +125,19 @@
           <!-- No allow-scripts / allow-same-origin: email HTML is untrusted -->
           <iframe id="html-body" title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
           <pre id="text-body"></pre>
+          <div id="reply-bar">
+            <button class="primary" id="reply">Reply</button>
+            <span class="muted" id="reply-status" role="status"></span>
+          </div>
+          <form id="reply-form" hidden>
+            <label for="reply-text" id="reply-label"></label>
+            <textarea id="reply-text" required maxlength="50000" placeholder="Write your reply"></textarea>
+            <div>
+              <button class="primary" id="reply-send" type="submit">Send reply</button>
+              <button type="button" id="reply-cancel">Cancel</button>
+              <p class="error" id="reply-error" role="alert"></p>
+            </div>
+          </form>
         </article>
       </section>
     </div>
@@ -132,6 +151,8 @@
     let query = '';
     let pagesLoaded = 0;
     let listRequest = 0;
+    let drafts = {}; // unsent reply text by email id
+    let sendingId = null;
 
     async function api(path, method = 'GET', body) {
       const response = await fetch(path, {
@@ -148,6 +169,7 @@
     function showLogin() {
       listRequest++;
       messages = [];
+      drafts = {};
       query = '';
       $('search').value = '';
       $('list').replaceChildren();
@@ -258,9 +280,20 @@
       $('text-body').hidden = Boolean(html);
       $('html-body').srcdoc = html ? `<base target="_blank">${html}` : '';
       $('text-body').textContent = message.text_content || 'This email has no content to show.';
+      $('reply-label').textContent = `Reply to ${message.from_email}`;
+      $('reply-status').textContent = '';
+      showReplyForm(id in drafts);
       $('placeholder').hidden = true;
       $('message').hidden = false;
       $('columns').classList.add('reading');
+    }
+
+    function showReplyForm(show) {
+      $('reply-bar').hidden = show;
+      $('reply-form').hidden = !show;
+      $('reply-text').value = drafts[openId] || '';
+      $('reply-text').disabled = $('reply-send').disabled = $('reply-cancel').disabled = sendingId === openId;
+      $('reply-error').textContent = '';
     }
 
     function closeMessage() {
@@ -313,6 +346,38 @@
     $('refresh').addEventListener('click', () => loadMessages());
     $('more').addEventListener('click', () => loadMessages({ more: true }));
     $('back').addEventListener('click', closeMessage);
+
+    $('reply').addEventListener('click', () => {
+      drafts[openId] = '';
+      showReplyForm(true);
+      $('reply-text').focus();
+    });
+    $('reply-text').addEventListener('input', () => { drafts[openId] = $('reply-text').value; });
+    $('reply-cancel').addEventListener('click', () => {
+      if (drafts[openId]?.trim() && !confirm('Discard this reply?')) return;
+      delete drafts[openId];
+      showReplyForm(false);
+    });
+    $('reply-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (sendingId !== null) return;
+      const id = openId;
+      sendingId = id;
+      showReplyForm(true);
+      let sentTo;
+      let failure;
+      try {
+        sentTo = (await api(`/inbox/messages/${id}/reply`, 'POST', { text: drafts[id] })).data.to;
+        delete drafts[id];
+      } catch (error) {
+        failure = error.message;
+      }
+      sendingId = null;
+      if (openId !== id) return; // another email was opened meanwhile
+      showReplyForm(Boolean(failure));
+      if (failure) $('reply-error').textContent = failure;
+      else $('reply-status').textContent = `Reply sent to ${sentTo}`;
+    });
 
     // Skipped once older pages are loaded, so the list does not jump back.
     setInterval(() => {

@@ -17,8 +17,11 @@ import {
   deleteMailboxSession,
   getMailboxMessages,
   getMailboxMessage,
+  saveEmail,
 } from './database.js';
+import { sendEmail } from './email-service.js';
 import { json, parseBody } from './http-helpers.js';
+import { buildReply } from './mailbox-reply.js';
 import {
   SESSION_TTL_MS,
   MIN_PASSWORD_LENGTH,
@@ -34,6 +37,7 @@ import {
 import { fetchAttachments, downloadAttachment } from './resend-client.js';
 
 const PAGE_SIZE = 50;
+const MAX_REPLY_LENGTH = 50000;
 const PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
@@ -212,8 +216,39 @@ export const mailboxRoutes = {
   'GET /inbox/messages/:id': inboxRoute(async (req, res, account) => {
     const message = await getMailboxMessage(account.email, parseId(req.params.id));
     if (!message) throw fail(404, 'Email not found');
-    const { email_id, domain, ...visible } = message;
+    const { email_id, message_id, headers, domain, ...visible } = message;
     json(res, 200, { success: true, data: visible });
+  }),
+
+  // The sender and recipient come from the account and the original email, so
+  // this cannot be used to send as, or to, an address of the caller's choice.
+  'POST /inbox/messages/:id/reply': inboxRoute(async (req, res, account) => {
+    const message = await getMailboxMessage(account.email, parseId(req.params.id));
+    if (!message) throw fail(404, 'Email not found');
+
+    const body = await parseBody(req);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) throw fail(400, 'Write a reply first');
+    if (text.length > MAX_REPLY_LENGTH) throw fail(400, 'This reply is too long');
+
+    const reply = buildReply({ account, message, text });
+    if (!reply.to) throw fail(400, 'This email has no address to reply to');
+
+    let sent;
+    try {
+      sent = await sendEmail(reply);
+    } catch (err) {
+      console.error('❌ Mailbox reply failed:', err.message);
+      throw fail(502, `Could not send the reply: ${err.message}`);
+    }
+
+    // Already sent: an error here must not make the user send it again.
+    try {
+      await saveEmail({ ...reply, resendId: sent.id });
+    } catch (err) {
+      console.error('❌ Failed to record mailbox reply:', err.message);
+    }
+    json(res, 200, { success: true, data: { to: reply.to } });
   }),
 
   'GET /inbox/messages/:id/attachments/:attachmentId': inboxRoute(async (req, res, account) => {

@@ -1987,8 +1987,8 @@ export async function getMailboxMessage(email, id) {
   if (!pool) return null;
 
   const result = await pool.query(
-    `SELECT id, email_id, domain, from_email, to_email, raw_data->'cc' AS cc,
-            subject, html_content, text_content, attachments, received_at
+    `SELECT id, email_id, message_id, headers, domain, from_email, to_email,
+            raw_data->'cc' AS cc, subject, html_content, text_content, attachments, received_at
        FROM received_emails
       WHERE ${MAILBOX_RECIPIENT_CLAUSE} AND id = $2`,
     [mailboxRecipientPattern(email), id]

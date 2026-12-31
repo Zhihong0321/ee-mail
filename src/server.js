@@ -1320,6 +1320,7 @@ const routes = {
         { method: 'PATCH', path: '/mailbox-accounts/:id', description: 'Reset a mailbox password or enable/disable the account (admin)' },
         { method: 'DELETE', path: '/mailbox-accounts/:id', description: 'Delete a mailbox account (admin)' },
         { method: 'GET', path: '/inbox', description: 'Sign-in page showing the inbox of one mailbox account' },
+        { method: 'POST', path: '/inbox/messages/:id/reply', description: 'Reply to an email from the signed-in mailbox (body: { text })' },
         { method: 'GET', path: '/job-applications', description: 'List classified recruitment applications' },
         { method: 'GET', path: '/hod-departments', description: 'List department HOD WhatsApp mappings' },
         { method: 'POST', path: '/hod-departments', description: 'Create or update a department HOD mapping' },
